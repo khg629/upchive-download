@@ -1,0 +1,39 @@
+# 업카이브 0.2.3 and 0.2.4 send a non-ASCII User-Agent, which the storage behind release files rejects with
+# HTTP 400 unless the CDN already holds a copy. Downloading the update files here puts them in the CDN's shared
+# cache, so those versions can still update themselves (they retry every 15 minutes). 0.2.5 fixed the app.
+# Can be deleted once nobody runs 0.2.3 / 0.2.4 any more.
+name: Keep updates downloadable
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-updates-downloadable
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FEED: https://github.com/khg629/upchive-download/releases/latest/download
+    steps:
+      - name: Put the update files in the CDN cache
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors "$FEED/latest.json" -o latest.json
+          file=$(jq -r .mac.file latest.json)
+          # the CDN caches large files in slices, so the whole file has to be read
+          curl -fsSL --retry 3 --retry-all-errors "$FEED/$file" -o update.zip
+          echo "file=$file" >> "$GITHUB_ENV"
+      - name: Download them the way 0.2.3 does
+        run: |
+          ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) 업카이브/0.2.3 Chrome/156.0.8078.48 Electron/45.0.0 Safari/537.36'
+          curl -fsSL -A "$ua" "$FEED/latest.json" | jq -r .version
+          curl -fsSL -A "$ua" "$FEED/$file" -o old.zip
+          test "$(openssl dgst -sha512 -binary old.zip | base64 -w0)" = "$(jq -r .mac.sha512 latest.json)"
